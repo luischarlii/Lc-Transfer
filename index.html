@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LC Transfer</title>
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-180.png">
+<meta name="theme-color" content="#2563eb">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="LC Transfer">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
+<style>
+:root{--bg:#f4f6fb;--card:#fff;--tx:#111827;--mu:#6b7280;--ac:#2563eb;--ok:#16a34a;--bd:#e5e7eb}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1115;--card:#1a1d24;--tx:#f3f4f6;--mu:#9ca3af;--bd:#2a2f3a}}
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,system-ui,sans-serif;background:var(--bg);color:var(--tx);padding:16px;max-width:520px;margin:auto}
+h1{font-size:20px;margin:8px 0 14px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:16px;margin-bottom:14px}
+#qr{background:#fff;padding:12px;border-radius:12px;display:inline-block;width:240px;height:240px}
+#qr svg{width:100%;height:100%}
+.c{text-align:center}
+.st{font-size:14px;color:var(--mu)} .st.ok{color:var(--ok);font-weight:600}
+button,label.btn{background:var(--ac);color:#fff;border:0;border-radius:12px;padding:14px;font-size:16px;width:100%;display:block;text-align:center;cursor:pointer}
+button.s{background:var(--bd);color:var(--tx);padding:8px 12px;width:auto;font-size:14px;display:inline-block}
+input[type=file]{display:none}
+#drop{border:2px dashed var(--bd);border-radius:12px;padding:20px;text-align:center;color:var(--mu);margin-bottom:10px}
+#drop.on{border-color:var(--ac)}
+.it{border-top:1px solid var(--bd);padding:10px 0;font-size:14px;word-break:break-all}
+.it:first-child{border-top:0}
+.bar{height:6px;background:var(--bd);border-radius:3px;margin-top:6px;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--ac);width:0}
+a.dl{color:var(--ac);font-weight:600;margin-right:12px}
+</style>
+</head>
+<body>
+<h1>📲 LC Transfer</h1>
+
+<div class="card c" id="pair">
+  <div class="st" id="st1">Iniciando…</div>
+  <div id="qrbox" style="margin-top:12px;display:none">
+    <div id="qr"></div>
+    <p class="st">Escanea este QR con la cámara de tu celular (o abre el enlace en el otro dispositivo)</p>
+    <button class="s" id="cp">Copiar enlace</button>
+  </div>
+</div>
+
+<div id="main" style="display:none">
+  <div class="card">
+    <div class="st ok" id="st2">● Conectado</div>
+    <div style="height:10px"></div>
+    <div id="drop">Arrastra archivos aquí</div>
+    <label class="btn">Elegir archivos<input type="file" id="f" multiple></label>
+  </div>
+  <div class="card"><b>Transferencias</b><div id="list" style="margin-top:8px"></div></div>
+</div>
+
+<script>
+const $=s=>document.querySelector(s);
+const CH=16*1024, sleep=ms=>new Promise(r=>setTimeout(r,ms));
+let peer, conn, rx=null, link='';
+const code=new URLSearchParams(location.search).get('c');
+
+function fmt(n){return n>1e6?(n/1e6).toFixed(1)+' MB':Math.max(1,Math.round(n/1e3))+' KB'}
+function addItem(txt){const d=document.createElement('div');d.className='it';d.innerHTML='<div class="t"></div><div class="bar"><i></i></div><div class="x"></div>';d.querySelector('.t').textContent=txt;$('#list').prepend(d);return d}
+function prog(d,p){d.querySelector('i').style.width=Math.round(p*100)+'%'}
+
+function showQR(url){
+  link=url;
+  const q=qrcode(0,'M');q.addData(url);q.make();
+  $('#qr').innerHTML=q.createSvgTag({scalable:true,margin:0});
+  $('#qrbox').style.display='block';
+  $('#st1').textContent='Esperando que el otro dispositivo se conecte…';
+}
+
+function startPC(){
+  const a=new Uint8Array(16);crypto.getRandomValues(a);
+  const id='lc'+Array.from(a,b=>b.toString(16).padStart(2,'0')).join('');
+  peer=new Peer(id);
+  peer.on('open',()=>showQR(location.origin+location.pathname+'?c='+id));
+  peer.on('connection',c=>{
+    c.on('open',()=>{
+      if((conn&&conn.open)||!confirm('Un dispositivo quiere conectarse. ¿Permitir?')){c.close();return}
+      setup(c);
+    });
+  });
+  peer.on('disconnected',()=>peer.reconnect());
+  peer.on('error',e=>{
+    if(e.type==='unavailable-id'){setTimeout(()=>location.reload(),1000)}
+    else $('#st1').textContent='Error: '+e.type;
+  });
+}
+
+function startPhone(){
+  $('#st1').textContent='Conectando…';
+  peer=new Peer();
+  peer.on('open',()=>setup(peer.connect(code,{reliable:true})));
+  peer.on('error',e=>$('#st1').textContent='Error: '+e.type+' — vuelve a escanear el QR');
+}
+
+function showMain(){$('#pair').style.display='none';$('#main').style.display='block'}
+function setup(c){
+  conn=c;
+  c.on('data',onData);
+  c.on('close',()=>{
+    $('#main').style.display='none';$('#pair').style.display='block';
+    $('#st1').textContent=code?'Desconectado. Vuelve a escanear el QR.':'Desconectado. Esperando conexión…';
+  });
+  if(c.open)showMain();else c.on('open',showMain);
+}
+
+function onData(d){
+  if(d&&d.t==='meta'){
+    rx={meta:d,parts:[],got:0,el:addItem('⬇️ '+d.name+' ('+fmt(d.size)+')')};
+  }else if(d&&d.t==='end'){
+    if(!rx)return;
+    const blob=new Blob(rx.parts,{type:rx.meta.type||'application/octet-stream'});
+    const url=URL.createObjectURL(blob);
+    const x=rx.el.querySelector('.x');x.style.marginTop='8px';
+    const a=document.createElement('a');a.className='dl';a.href=url;a.download=rx.meta.name;a.textContent='Descargar';x.appendChild(a);
+    const file=new File([blob],rx.meta.name,{type:blob.type});
+    if(navigator.canShare&&navigator.canShare({files:[file]})){
+      const b=document.createElement('button');b.className='s';b.textContent='Guardar / Compartir';
+      b.onclick=()=>navigator.share({files:[file]}).catch(()=>{});x.appendChild(b);
+    }
+    prog(rx.el,1);rx=null;
+  }else if(rx){
+    rx.parts.push(d);rx.got+=d.byteLength||d.size||0;prog(rx.el,rx.got/rx.meta.size);
+  }
+}
+
+async function sendFile(f){
+  if(!conn||!conn.open)return;
+  const el=addItem('⬆️ '+f.name+' ('+fmt(f.size)+')');
+  conn.send({t:'meta',name:f.name,size:f.size,type:f.type});
+  for(let o=0;o<f.size;o+=CH){
+    const buf=await f.slice(o,o+CH).arrayBuffer();
+    while(conn.dataChannel&&conn.dataChannel.bufferedAmount>2e6)await sleep(25);
+    conn.send(buf);
+    if((o/CH)%20===0)prog(el,o/f.size);
+  }
+  conn.send({t:'end'});prog(el,1);
+  el.querySelector('.x').textContent='✅ Enviado';
+}
+
+$('#f').onchange=async e=>{for(const f of e.target.files)await sendFile(f);e.target.value=''};
+const dr=$('#drop');
+dr.ondragover=e=>{e.preventDefault();dr.classList.add('on')};
+dr.ondragleave=()=>dr.classList.remove('on');
+dr.ondrop=async e=>{e.preventDefault();dr.classList.remove('on');for(const f of e.dataTransfer.files)await sendFile(f)};
+$('#cp').onclick=()=>{navigator.clipboard&&navigator.clipboard.writeText(link);$('#cp').textContent='¡Copiado!'};
+
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+code?startPhone():startPC();
+</script>
+</body>
+</html>
