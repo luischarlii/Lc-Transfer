@@ -60,6 +60,15 @@ a.dl{color:var(--ac);font-weight:600;margin-right:12px}
 const $=s=>document.querySelector(s);
 const CH=16*1024, sleep=ms=>new Promise(r=>setTimeout(r,ms));
 let peer, conn, rx=null, link='';
+// Servidores para atravesar redes distintas. STUN descubre la ruta directa; TURN hace de puente si la directa falla.
+// Para mayor confiabilidad, reemplaza el TURN por uno propio (Cloudflare Calls o Metered, plan gratis).
+const ICE=[
+  {urls:'stun:stun.l.google.com:19302'},
+  {urls:'stun:stun.cloudflare.com:3478'},
+  {urls:'stun:global.stun.twilio.com:3478'},
+  {urls:['turn:openrelay.metered.ca:80','turn:openrelay.metered.ca:443','turns:openrelay.metered.ca:443?transport=tcp'],username:'openrelayproject',credential:'openrelayproject'}
+];
+const PCFG={config:{iceServers:ICE}};
 const code=new URLSearchParams(location.search).get('c');
 
 function fmt(n){return n>1e6?(n/1e6).toFixed(1)+' MB':Math.max(1,Math.round(n/1e3))+' KB'}
@@ -77,7 +86,7 @@ function showQR(url){
 function startPC(){
   const a=new Uint8Array(16);crypto.getRandomValues(a);
   const id='lc'+Array.from(a,b=>b.toString(16).padStart(2,'0')).join('');
-  peer=new Peer(id);
+  peer=new Peer(id,PCFG);
   peer.on('open',()=>showQR(location.origin+location.pathname+'?c='+id));
   peer.on('connection',c=>{
     c.on('open',()=>{
@@ -100,8 +109,13 @@ function startPC(){
 
 function startPhone(){
   $('#st1').textContent='Conectando…';
-  peer=new Peer();
-  peer.on('open',()=>setup(peer.connect(code,{reliable:true})));
+  peer=new Peer(PCFG);
+  peer.on('open',()=>{
+    const c=peer.connect(code,{reliable:true});
+    setup(c);
+    $('#st1').textContent='Conectando con la PC…';
+    setTimeout(()=>{if(!c.open)$('#st1').textContent='No se pudo conectar. Revisa que la PC siga con el QR abierto y vuelve a escanear. Si persiste, la red bloquea la conexión directa.'},20000);
+  });
   peer.on('error',e=>$('#st1').textContent='Error: '+e.type+' — vuelve a escanear el QR');
 }
 
