@@ -81,8 +81,14 @@ function startPC(){
   peer.on('open',()=>showQR(location.origin+location.pathname+'?c='+id));
   peer.on('connection',c=>{
     c.on('open',()=>{
-      if((conn&&conn.open)||!confirm('Un dispositivo quiere conectarse. ¿Permitir?')){c.close();return}
-      setup(c);
+      if(conn&&conn.open){c.close();return}
+      const n=new Uint32Array(1);crypto.getRandomValues(n);
+      const pin=String(n[0]%10000).padStart(4,'0');
+      c.send({t:'pin',v:pin});
+      setTimeout(()=>{
+        if(!confirm('Código: '+pin+'\n\n¿Es el mismo que se ve en el celular? Acepta solo si coincide.')){c.close();return}
+        setup(c);c.send({t:'ok'});showMain();
+      },300);
     });
   });
   peer.on('disconnected',()=>peer.reconnect());
@@ -107,11 +113,14 @@ function setup(c){
     $('#main').style.display='none';$('#pair').style.display='block';
     $('#st1').textContent=code?'Desconectado. Vuelve a escanear el QR.':'Desconectado. Esperando conexión…';
   });
-  if(c.open)showMain();else c.on('open',showMain);
 }
 
 function onData(d){
-  if(d&&d.t==='meta'){
+  if(d&&d.t==='pin'){
+    $('#st1').innerHTML='Código de verificación:<div style="font-size:42px;font-weight:700;letter-spacing:8px;margin:8px 0;color:var(--tx)">'+d.v+'</div>Confirma en la PC que coincida';
+  }else if(d&&d.t==='ok'){
+    showMain();
+  }else if(d&&d.t==='meta'){
     rx={meta:d,parts:[],got:0,el:addItem('⬇️ '+d.name+' ('+fmt(d.size)+')')};
   }else if(d&&d.t==='end'){
     if(!rx)return;
